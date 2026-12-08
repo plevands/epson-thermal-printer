@@ -16,6 +16,7 @@
  */
 
 import type { PDFPageProxy } from 'pdfjs-dist';
+import { error } from './logger';
 
 /** Cached pdfjs-dist module */
 let pdfjsLib: typeof import('pdfjs-dist') | null = null;
@@ -33,7 +34,8 @@ export let PDFJS_CDN_WORKER_URL = '';
  * Error thrown when pdfjs-dist is not installed
  */
 export class PdfJsNotInstalledError extends Error {
-  constructor() {
+  /** @param cause - Original error thrown by the dynamic import (available as `error.cause`) */
+  constructor(cause?: unknown) {
     super(
       'pdfjs-dist is not installed.\n\n' +
       'PDF processing features require the pdfjs-dist package.\n' +
@@ -41,7 +43,8 @@ export class PdfJsNotInstalledError extends Error {
       '  npm install pdfjs-dist\n\n' +
       'Or with yarn:\n\n' +
       '  yarn add pdfjs-dist\n\n' +
-      'This dependency is optional and only required for PDF processing features.'
+      'This dependency is optional and only required for PDF processing features.',
+      { cause }
     );
     this.name = 'PdfJsNotInstalledError';
   }
@@ -59,21 +62,26 @@ async function getPdfJs(): Promise<typeof import('pdfjs-dist')> {
     return pdfjsLib;
   }
 
+  let lib: typeof import('pdfjs-dist');
   try {
-    pdfjsLib = await import('pdfjs-dist');
-    
-    // Set the CDN URL with actual version
-    PDFJS_CDN_WORKER_URL = `${PDFJS_CDN_WORKER_BASE}${pdfjsLib.version}/build/pdf.worker.min.mjs`;
-    
-    // Configure worker (custom or CDN)
-    if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
-      pdfjsLib.GlobalWorkerOptions.workerSrc = customWorkerSrc || PDFJS_CDN_WORKER_URL;
-    }
-    
-    return pdfjsLib;
-  } catch {
-    throw new PdfJsNotInstalledError();
+    lib = await import('pdfjs-dist');
+  } catch (err) {
+    // Keep the original error: it may be a bundler/network failure, not a missing package
+    error('Failed to import pdfjs-dist:', err);
+    throw new PdfJsNotInstalledError(err);
   }
+
+  pdfjsLib = lib;
+
+  // Set the CDN URL with actual version
+  PDFJS_CDN_WORKER_URL = `${PDFJS_CDN_WORKER_BASE}${lib.version}/build/pdf.worker.min.mjs`;
+
+  // Configure worker (custom or CDN)
+  if (!lib.GlobalWorkerOptions.workerSrc) {
+    lib.GlobalWorkerOptions.workerSrc = customWorkerSrc || PDFJS_CDN_WORKER_URL;
+  }
+
+  return lib;
 }
 
 /**
@@ -141,7 +149,12 @@ export interface PdfProcessingConfig {
   targetWidth?: number;
   /** Rendering scale for quality (higher = better quality) */
   scale?: number;
-  /** Threshold for monochrome conversion (0-255, lower = darker) */
+  /**
+   * Threshold (0-255) used to build `ProcessedPage.rasterBase64`.
+   * It does NOT affect printing: print functions send the canvas and the
+   * printer applies its own halftoning. Use `PrintOptions.halftone` /
+   * `PrintOptions.brightness` to tune print darkness.
+   */
   monochromeThreshold?: number;
 }
 
@@ -311,6 +324,17 @@ function canvasToRasterData(canvas: HTMLCanvasElement, threshold: number): strin
 }
 
 /**
+ * Release a canvas' pixel buffer (browsers free it when size is 0),
+ * unless it is the canvas we keep.
+ */
+function releaseCanvas(canvas: HTMLCanvasElement, keep: HTMLCanvasElement): void {
+  if (canvas !== keep) {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
+/**
  * Process a PDF page to canvas with optional trimming and scaling
  */
 export async function processPdfPage(
@@ -376,6 +400,10 @@ export async function processPdfPage(
     finalCanvas = scaledCanvas;
   }
 
+  // Free backing memory of intermediate canvases that are not returned
+  releaseCanvas(highResCanvas, finalCanvas);
+  releaseCanvas(processedCanvas, finalCanvas);
+
   // Generate base64 for preview
   const base64 = finalCanvas.toDataURL('image/png');
   
@@ -420,14 +448,22 @@ export async function processPdfFile(
 ): Promise<ProcessedPage[]> {
   const pdfjs = await getPdfJs();
   const arrayBuffer = await file.arrayBuffer();
-  const pdf = await pdfjs.getDocument({ data: arrayBuffer }).promise;
+  const loadingTask = pdfjs.getDocument({ data: arrayBuffer });
 
-  const pages: ProcessedPage[] = [];
-  for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
-    const page = await pdf.getPage(pageNum);
-    const processedPage = await processPdfPage(page, config);
-    pages.push(processedPage);
+  try {
+    const pdf = await loadingTask.promise;
+    const pages: ProcessedPage[] = [];
+    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+      const page = await pdf.getPage(pageNum);
+      try {
+        pages.push(await processPdfPage(page, config));
+      } finally {
+        page.cleanup();
+      }
+    }
+    return pages;
+  } finally {
+    // Releases the document, its worker-side resources and cached data
+    await loadingTask.destroy();
   }
-
-  return pages;
 }

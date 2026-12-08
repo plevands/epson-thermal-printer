@@ -45,7 +45,11 @@ export interface LoaderState {
 }
 
 export interface SDKLoadOptions {
+  /** Max time in ms to wait for the SDK to become available (default: 10000) */
   timeout?: number;
+  /** URL of an ePOS SDK script to load instead of the embedded copy.
+   *  Useful when a Content-Security-Policy blocks `blob:` scripts. */
+  sdkPath?: string;
 }
 
 export interface InitializeSDKResult {

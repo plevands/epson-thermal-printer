@@ -2,8 +2,9 @@
  * React hook for Epson printer operations
  */
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useSyncExternalStore } from 'react';
 import { EposPrintService, checkEpsonSDKStatus } from '../lib/epos-print';
+import { subscribeToLoaderState } from '../lib/epson-sdk-loader';
 import type { 
   EpsonPrinterConfig, 
   PrintResult, 
@@ -19,49 +20,49 @@ const NOT_CONFIGURED_RESULT: PrintResult = {
   message: 'Printer not configured',
 };
 
+const SERVER_SDK_STATUS: PrinterStatus = {
+  loaded: false,
+  loading: false,
+  error: null,
+  classes: [],
+};
+
+let cachedSdkStatus: PrinterStatus = SERVER_SDK_STATUS;
+
+/**
+ * Snapshot for useSyncExternalStore: returns the same object while the
+ * status is unchanged so React doesn't re-render needlessly.
+ */
+function getSdkStatusSnapshot(): PrinterStatus {
+  const next = checkEpsonSDKStatus();
+  const prev = cachedSdkStatus;
+  if (
+    prev.loaded !== next.loaded ||
+    prev.loading !== next.loading ||
+    prev.error !== next.error ||
+    prev.classes.join() !== next.classes.join()
+  ) {
+    cachedSdkStatus = next;
+  }
+  return cachedSdkStatus;
+}
+
+function getServerSdkStatusSnapshot(): PrinterStatus {
+  return SERVER_SDK_STATUS;
+}
+
 export function useEpsonPrinter(
   config: EpsonPrinterConfig | null,
   options?: PrintOptions
 ): UseEpsonPrinterReturn {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [sdkStatus, setSdkStatus] = useState<PrinterStatus>({
-    loaded: false,
-    loading: false,
-    error: null,
-    classes: [],
-  });
-
-  // Check SDK status periodically until loaded
-  useEffect(() => {
-    let intervalId: ReturnType<typeof setInterval> | null = null;
-    
-    const checkStatus = () => {
-      const status = checkEpsonSDKStatus();
-      setSdkStatus(status);
-      
-      // Stop checking once SDK is loaded
-      if (status.loaded && intervalId !== null) {
-        clearInterval(intervalId);
-        intervalId = null;
-      }
-    };
-    
-    // Initial check
-    const initialStatus = checkEpsonSDKStatus();
-    setSdkStatus(initialStatus);
-    
-    // Only start interval if SDK is not loaded yet
-    if (!initialStatus.loaded) {
-      intervalId = setInterval(checkStatus, 1000);
-    }
-
-    return () => {
-      if (intervalId !== null) {
-        clearInterval(intervalId);
-      }
-    };
-  }, []); // Empty deps - only run on mount
+  // Subscribe to SDK loader state changes (no polling)
+  const sdkStatus = useSyncExternalStore(
+    subscribeToLoaderState,
+    getSdkStatusSnapshot,
+    getServerSdkStatusSnapshot,
+  );
 
   const print = useCallback(
     async (canvas: HTMLCanvasElement): Promise<PrintResult> => {

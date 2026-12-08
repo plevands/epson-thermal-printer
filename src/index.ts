@@ -12,6 +12,7 @@ export {
   getEpsonSDK,
   getLoaderState,
   resetLoaderState,
+  subscribeToLoaderState,
 } from './lib/epson-sdk-loader';
 export { 
   processPdfPage, 

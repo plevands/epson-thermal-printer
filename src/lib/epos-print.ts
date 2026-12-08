@@ -37,7 +37,7 @@ export function checkEpsonSDKStatus(): {
   classes: string[] 
 } {
   const loaderState = getLoaderState();
-  const epson = window.epson;
+  const epson = typeof window !== 'undefined' ? window.epson : undefined;
   const classes: string[] = [];
   
   if (epson) {
@@ -61,7 +61,6 @@ export function checkEpsonSDKStatus(): {
 export class EposPrintService {
   private config: Required<EpsonPrinterConfig>;
   private printOptions: PrintOptions;
-  private initPromise: Promise<boolean> | null = null;
 
   constructor(config: EpsonPrinterConfig, options: PrintOptions = {}) {
     this.config = {
@@ -84,26 +83,18 @@ export class EposPrintService {
    * Ensure SDK is loaded before any print operation (lazy loading)
    */
   private async ensureSDKLoaded(): Promise<boolean> {
-    // Already loaded
-    if (isEpsonSDKLoaded()) {
-      return true;
+    // loadEpsonSDK is a singleton: it returns immediately if already loaded,
+    // dedupes concurrent loads, and notifies loader subscribers (e.g. hooks)
+    // even when the SDK was loaded externally via a <script> tag.
+    if (!isEpsonSDKLoaded()) {
+      debug('EposPrintService: Loading Epson SDK...');
     }
+    const result = await loadEpsonSDK();
 
-    // Loading in progress
-    if (this.initPromise) {
-      return this.initPromise;
-    }
-
-    // Start loading
-    debug('EposPrintService: Loading Epson SDK...');
-    this.initPromise = loadEpsonSDK();
-    const result = await this.initPromise;
-    this.initPromise = null;
-    
     if (!result) {
       error('EposPrintService: Failed to load SDK');
     }
-    
+
     return result;
   }
 
@@ -113,7 +104,7 @@ export class EposPrintService {
   private getPrinterUrl(): string {
     const { printerIP, printerPort, deviceId, timeout, useHttps } = this.config;
     const protocol = useHttps ? 'https' : 'http';
-    return `${protocol}://${printerIP}:${printerPort}/cgi-bin/epos/service.cgi?devid=${deviceId}&timeout=${timeout}`;
+    return `${protocol}://${printerIP}:${printerPort}/cgi-bin/epos/service.cgi?devid=${encodeURIComponent(deviceId)}&timeout=${timeout}`;
   }
 
   /**
@@ -185,7 +176,14 @@ export class EposPrintService {
         // Access alignment constants from the builder instance (they are instance properties, not static)
         const alignValue = this.getAlignValue(this.printOptions.align);
         builder.addTextAlign(alignValue);
-        builder.addImage(ctx, 0, 0, canvas.width, canvas.height);
+        builder.addImage(
+          ctx,
+          0, 0,
+          canvas.width,
+          canvas.height,
+          'color_1',
+          this.printOptions.mode ?? 'mono'
+        );
         
         if (this.printOptions.cut) {
           builder.addCut(builder.CUT_FEED);
@@ -606,11 +604,12 @@ export class EposPrintService {
    * Get human-readable message for printer status code
    */
   private getStatusMessage(status?: number): string {
-    if (!status) return 'Estado desconocido';
-    
+    if (status === undefined || status === null) return 'Estado desconocido';
+
     const messages: string[] = [];
-    
-    // Check common status flags
+
+    // Check common status flags (ASB_* constants of the ePOS SDK)
+    if (status & 1) messages.push('Sin respuesta de la impresora');
     if (status & 8) messages.push('Impresora offline');
     if (status & 32) messages.push('Tapa abierta');
     if (status & 524288) messages.push('Sin papel');
@@ -619,9 +618,10 @@ export class EposPrintService {
     if (status & 2048) messages.push('Error en cuchilla');
     if (status & 8192) messages.push('Error no recuperable');
     
-    return messages.length > 0 
-      ? messages.join('. ') 
-      : 'Impresora lista';
+    // Only called for failed responses, so "no flags" is still an error
+    return messages.length > 0
+      ? messages.join('. ')
+      : `Error desconocido (status: ${status})`;
   }
 
   /**

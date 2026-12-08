@@ -285,9 +285,11 @@ interface PdfProcessingConfig {
   };
   targetWidth?: number;          // Default: 576 (80mm paper)
   scale?: number;                // Render scale, default: 3
-  monochromeThreshold?: number;  // 0-255, default: 160
+  monochromeThreshold?: number;  // 0-255, default: 160 (see note below)
 }
 ```
+
+> **Note:** `monochromeThreshold` only affects the `rasterBase64` field of each processed page. Printing sends the page canvas to the printer, which applies its own halftoning, so to tune print darkness use the [print options](#print-options) `halftone` and `brightness` instead.
 
 #### Paper Width Reference
 
@@ -421,13 +423,17 @@ const loaded = isEpsonSDKLoaded();
 
 // Check detailed SDK status
 const status = checkEpsonSDKStatus();
-// Returns: { loaded: boolean, loading: boolean, error: string | null, classes: string[] }
+// Returns: { loaded: boolean, loading: boolean, error: Error | null, classes: string[] }
 
 // Get SDK instance (after loading)
 const sdk = getEpsonSDK();
 
 // Manual initialization (optional)
 const result = await initializeEpsonSDK();
+
+// Load the SDK from your own URL instead of the embedded copy
+// (e.g. when a Content-Security-Policy blocks `blob:` scripts)
+await initializeEpsonSDK({ sdkPath: '/vendor/epos-2.27.0.js' });
 
 // Note: SDK loads automatically on first print - no manual call needed!
 ```
@@ -619,9 +625,11 @@ Fine-tune processing config:
 const { processFile } = usePdfProcessor({
   enabled: true,
   trimMargins: { top: 0, bottom: 0, left: 0, right: 0 }, // Disable trimming
-  monochromeThreshold: 180, // Higher = more white
+  scale: 4, // Render at higher resolution before scaling down
 });
 ```
+
+To make the printed output lighter or darker, adjust `brightness` / `halftone` in the print options (see [Print Quality Issues](#print-quality-issues)); `monochromeThreshold` does not change what gets printed.
 
 ## Examples
 
