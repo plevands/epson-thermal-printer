@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-08
+
+### Added
+- `subscribeToLoaderState(listener)` — subscribe to SDK loader state changes
+- `SDKLoadOptions.sdkPath` — load the ePOS SDK from a custom URL (e.g. for strict CSP)
+
+### Fixed
+- `initializeEpsonSDK({ sdkPath })` / `loadEpsonSDK({ sdkPath })` now actually use `sdkPath` (it was ignored)
+- `useEpsonPrinter` no longer polls the SDK status every second forever; `sdkStatus` updates via loader subscription
+- A failed SDK `<script>` is removed so retries can load it again
+- `processPdfFile` now destroys the PDF document and cleans up pages, and frees intermediate canvases (memory leak)
+- `printCanvas` / `print()` now honor `PrintOptions.mode` (`gray16` was ignored)
+- `checkConnection` no longer reports "Impresora lista" for a failed response with no known status flags, and handles `status === 0`
+- `deviceId` is URL-encoded in the printer URL
+- `checkEpsonSDKStatus` is safe to call during SSR
+- `PdfJsNotInstalledError` keeps the original import error as `cause` and logs it
+
+### Documentation
+- Clarified that `monochromeThreshold` only affects `rasterBase64`, not printed output
+
 ## [0.2.0] - 2026-02-27
 
 ### Changed (**BREAKING**)
